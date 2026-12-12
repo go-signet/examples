@@ -1,6 +1,6 @@
 module github.com/go-signet/examples/go-webservice
 
-go 1.26.10
+go 1.26.12
 
 require (
 	github.com/go-signet/sdk-go v1.2.0

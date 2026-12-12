@@ -1,9 +1,9 @@
 module github.com/go-signet/examples/go-oidc
 
-go 1.26.10
+go 1.26.12
 
 require (
-	github.com/coreos/go-oidc/v3 v3.21.0
+	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/joho/godotenv v1.5.1
 	golang.org/x/oauth2 v0.38.0
 )

@@ -1,6 +1,6 @@
 module github.com/go-signet/examples/go-cli
 
-go 1.26.10
+go 1.26.12
 
 require (
 	github.com/go-signet/sdk-go v1.2.0
@@ -13,5 +13,5 @@ require (
 	github.com/godbus/dbus/v5 v5.2.4 // indirect
 	github.com/zalando/go-keyring v0.2.8 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 )

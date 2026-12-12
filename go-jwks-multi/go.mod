@@ -1,6 +1,6 @@
 module github.com/go-signet/examples/go-jwks-multi
 
-go 1.26.10
+go 1.26.12
 
 require (
 	github.com/go-jose/go-jose/v4 v4.1.9
@@ -9,7 +9,7 @@ require (
 )
 
 require (
-	github.com/coreos/go-oidc/v3 v3.21.0 // indirect
+	github.com/coreos/go-oidc/v3 v3.22.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 )
