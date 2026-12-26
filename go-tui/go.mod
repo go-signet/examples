@@ -5,7 +5,7 @@ go 1.26.12
 require (
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/appleboy/go-httpretry v0.13.1
-	github.com/go-signet/sdk-go v1.2.0
+	github.com/go-signet/sdk-go v1.2.1
 	github.com/google/uuid v1.6.0
 	github.com/joho/godotenv v1.5.1
 	github.com/mattn/go-isatty v0.0.24
