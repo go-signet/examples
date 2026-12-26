@@ -4,7 +4,7 @@ go 1.26.12
 
 require (
 	github.com/go-jose/go-jose/v4 v4.1.9
-	github.com/go-signet/sdk-go v1.2.0
+	github.com/go-signet/sdk-go v1.2.1
 	github.com/joho/godotenv v1.5.1
 )
 
