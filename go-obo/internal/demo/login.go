@@ -38,6 +38,7 @@ func randomID() string {
 	_, _ = rand.Read(b[:])
 	return base64.RawURLEncoding.EncodeToString(b[:])
 }
+
 func equal(a, b string) bool {
 	return a != "" && b != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
@@ -56,19 +57,51 @@ func newLogin(ctx context.Context, c Config, cli bool) (*loginFlow, error) {
 	if err != nil {
 		return nil, fail(503, "discovery_failed")
 	}
-	return &loginFlow{config: oauth2.Config{ClientID: id, ClientSecret: secret, RedirectURL: redirect, Scopes: []string{"openid", InputScope}, Endpoint: oauth2.Endpoint{AuthURL: ep.AuthorizeURL, TokenURL: ep.TokenURL, AuthStyle: oauth2.AuthStyleInParams}}, issuer: c.Issuer, audience: c.AudienceA, responseIssuer: responseIssuer, ids: p.Verifier(&oidc.Config{ClientID: id}), access: access, http: hc}, nil
+	return &loginFlow{
+		config: oauth2.Config{
+			ClientID:     id,
+			ClientSecret: secret,
+			RedirectURL:  redirect,
+			Scopes:       []string{"openid", InputScope},
+			Endpoint: oauth2.Endpoint{
+				AuthURL:   ep.AuthorizeURL,
+				TokenURL:  ep.TokenURL,
+				AuthStyle: oauth2.AuthStyleInParams,
+			},
+		},
+		issuer:         c.Issuer,
+		audience:       c.AudienceA,
+		responseIssuer: responseIssuer,
+		ids:            p.Verifier(&oidc.Config{ClientID: id}),
+		access:         access,
+		http:           hc,
+	}, nil
 }
 
 func (f *loginFlow) start() (transaction, string) {
-	tx := transaction{State: randomID(), Nonce: randomID(), Verifier: oauth2.GenerateVerifier(), Expires: time.Now().Add(5 * time.Minute)}
-	return tx, f.config.AuthCodeURL(tx.State, oidc.Nonce(tx.Nonce), oauth2.S256ChallengeOption(tx.Verifier), oauth2.SetAuthURLParam("resource", f.audience))
+	tx := transaction{
+		State:    randomID(),
+		Nonce:    randomID(),
+		Verifier: oauth2.GenerateVerifier(),
+		Expires:  time.Now().Add(5 * time.Minute),
+	}
+	return tx, f.config.AuthCodeURL(
+		tx.State,
+		oidc.Nonce(tx.Nonce),
+		oauth2.S256ChallengeOption(tx.Verifier),
+		oauth2.SetAuthURLParam("resource", f.audience),
+	)
 }
 
 func validState(tx transaction, q url.Values) bool {
 	return time.Now().Before(tx.Expires) && len(q["state"]) == 1 && equal(tx.State, q.Get("state"))
 }
 
-func (f *loginFlow) finish(ctx context.Context, tx transaction, q url.Values) (*loginResult, error) {
+func (f *loginFlow) finish(
+	ctx context.Context,
+	tx transaction,
+	q url.Values,
+) (*loginResult, error) {
 	if !validState(tx, q) {
 		return nil, fail(400, "invalid_state")
 	}
@@ -137,6 +170,7 @@ type memoryStore struct {
 func newStore() *memoryStore {
 	return &memoryStore{transactions: map[string]transaction{}, sessions: map[string]session{}}
 }
+
 func (s *memoryStore) sweep() {
 	for k, v := range s.transactions {
 		if !time.Now().Before(v.Expires) {
@@ -149,6 +183,7 @@ func (s *memoryStore) sweep() {
 		}
 	}
 }
+
 func (s *memoryStore) putTransaction(key string, tx transaction) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -159,6 +194,7 @@ func (s *memoryStore) putTransaction(key string, tx transaction) bool {
 	s.transactions[key] = tx
 	return true
 }
+
 func (s *memoryStore) takeTransaction(key string, q url.Values) (transaction, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -170,6 +206,7 @@ func (s *memoryStore) takeTransaction(key string, q url.Values) (transaction, bo
 	delete(s.transactions, key)
 	return tx, true
 }
+
 func (s *memoryStore) putSession(key string, v session) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -180,6 +217,7 @@ func (s *memoryStore) putSession(key string, v session) bool {
 	s.sessions[key] = v
 	return true
 }
+
 func (s *memoryStore) getSession(key string) (session, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -187,6 +225,7 @@ func (s *memoryStore) getSession(key string) (session, bool) {
 	v, ok := s.sessions[key]
 	return v, ok
 }
+
 func (s *memoryStore) deleteSession(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -20,8 +20,13 @@ import (
 
 func noRedirectBrowser() *http.Client {
 	jar, _ := cookiejar.New(nil)
-	return &http.Client{Jar: jar, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &http.Client{
+		Jar:           jar,
+		Timeout:       5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
+
 func get(t *testing.T, hc *http.Client, raw string) *http.Response {
 	t.Helper()
 	resp, err := hc.Get(raw)
@@ -30,6 +35,7 @@ func get(t *testing.T, hc *http.Client, raw string) *http.Response {
 	}
 	return resp
 }
+
 func readBody(t *testing.T, resp *http.Response) string {
 	t.Helper()
 	defer resp.Body.Close()
@@ -47,7 +53,7 @@ func webLogin(t *testing.T, w *Web, s *httptest.Server, browser *http.Client) st
 	resp := get(t, browser, s.URL+"/login")
 	auth := resp.Header.Get("Location")
 	resp.Body.Close()
-	if resp.StatusCode != 302 {
+	if resp.StatusCode != http.StatusFound {
 		t.Fatalf("login status %d", resp.StatusCode)
 	}
 	resp = get(t, browser, auth)
@@ -55,7 +61,7 @@ func webLogin(t *testing.T, w *Web, s *httptest.Server, browser *http.Client) st
 	resp.Body.Close()
 	resp = get(t, browser, callback)
 	body := readBody(t, resp)
-	if resp.StatusCode != 303 {
+	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("callback: %d %s", resp.StatusCode, body)
 	}
 	u, _ := url.Parse(s.URL)
@@ -67,6 +73,7 @@ func webLogin(t *testing.T, w *Web, s *httptest.Server, browser *http.Client) st
 	t.Fatal("missing session cookie")
 	return ""
 }
+
 func newTestWeb(t *testing.T, c Config) (*Web, *httptest.Server) {
 	t.Helper()
 	s := httptest.NewUnstartedServer(nil)
@@ -80,6 +87,7 @@ func newTestWeb(t *testing.T, c Config) (*Web, *httptest.Server) {
 	t.Cleanup(s.Close)
 	return w, s
 }
+
 func TestWebLoginOrdersLogoutAndIsolation(t *testing.T) {
 	f, c, _, _ := stack(t)
 	w, s := newTestWeb(t, c)
@@ -94,7 +102,9 @@ func TestWebLoginOrdersLogoutAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := readBody(t, resp)
-	if resp.StatusCode != 200 || !strings.Contains(body, "Example notebook") || strings.Contains(body, session.Login.Token) || strings.Contains(body, "a-secret") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "Example notebook") ||
+		strings.Contains(body, session.Login.Token) ||
+		strings.Contains(body, "a-secret") {
 		t.Fatalf("unexpected orders response %d", resp.StatusCode)
 	}
 	if resp.Header.Get("Cache-Control") != "no-store" {
@@ -106,7 +116,7 @@ func TestWebLoginOrdersLogoutAndIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != 403 {
+		if resp.StatusCode != http.StatusForbidden {
 			t.Fatal("CSRF accepted")
 		}
 	}
@@ -124,7 +134,7 @@ func TestWebLoginOrdersLogoutAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != 403 {
+	if resp.StatusCode != http.StatusForbidden {
 		t.Fatal("cross-session CSRF accepted")
 	}
 	resp, err = browser.PostForm(s.URL+"/logout", url.Values{"csrf": {session.CSRF}})
@@ -132,7 +142,7 @@ func TestWebLoginOrdersLogoutAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != 303 {
+	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatal("logout failed")
 	}
 	if _, ok := w.store.getSession(id); ok {
@@ -143,7 +153,7 @@ func TestWebLoginOrdersLogoutAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != 401 {
+	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatal("logged-out request accepted")
 	}
 }
@@ -244,7 +254,10 @@ func TestTransactionReplayAndSessionExpiry(t *testing.T) {
 	if _, ok := s.takeTransaction("cookie", url.Values{"state": {"state"}}); ok {
 		t.Fatal("replay accepted")
 	}
-	s.putSession("expired", session{Login: loginResult{Identity: Identity{ExpiresAt: time.Now().Add(-time.Second)}}})
+	s.putSession(
+		"expired",
+		session{Login: loginResult{Identity: Identity{ExpiresAt: time.Now().Add(-time.Second)}}},
+	)
 	if _, ok := s.getSession("expired"); ok {
 		t.Fatal("expired session accepted")
 	}
@@ -273,7 +286,7 @@ func (o *cliOutput) Write(p []byte) (int, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	n, err := o.body.Write(p)
-	for _, line := range strings.Split(string(p), "\n") {
+	for line := range strings.SplitSeq(string(p), "\n") {
 		if strings.HasPrefix(line, "http") {
 			select {
 			case o.urls <- line:
@@ -294,6 +307,7 @@ func freeAddr(t *testing.T) string {
 	l.Close()
 	return addr
 }
+
 func TestCLIFlowAndCancellation(t *testing.T) {
 	_, c, _, _ := stack(t)
 	c.CLIAddr = freeAddr(t)
@@ -313,7 +327,7 @@ func TestCLIFlowAndCancellation(t *testing.T) {
 	callback := resp.Header.Get("Location")
 	resp.Body.Close()
 	resp = get(t, browser, callback)
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("CLI callback %d %s", resp.StatusCode, readBody(t, resp))
 	}
 	resp.Body.Close()
@@ -331,7 +345,8 @@ func TestCLIFlowAndCancellation(t *testing.T) {
 		t.Fatal("missing JSON")
 	}
 	var result OrdersResult
-	if json.Unmarshal([]byte(body[at:]), &result) != nil || result.Downstream.Subject != "user-alice" {
+	if json.Unmarshal([]byte(body[at:]), &result) != nil ||
+		result.Downstream.Subject != "user-alice" {
 		t.Fatal("missing result")
 	}
 	if strings.Contains(body, "secret") || strings.Contains(body, "eyJ") {

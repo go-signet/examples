@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -46,13 +47,22 @@ func newIssuer(t *testing.T) *issuerFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &issuerFixture{t: t, key: key, active: true, subject: "user-alice", codes: map[string]url.Values{}}
+	f := &issuerFixture{
+		t:       t,
+		key:     key,
+		active:  true,
+		subject: "user-alice",
+		codes:   map[string]url.Values{},
+	}
 	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.server.Close)
 	return f
 }
+
 func (f *issuerFixture) sign(claims map[string]any) string {
-	h := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","kid":"demo-key","typ":"JWT"}`))
+	h := base64.RawURLEncoding.EncodeToString(
+		[]byte(`{"alg":"RS256","kid":"demo-key","typ":"JWT"}`),
+	)
 	b, err := json.Marshal(claims)
 	if err != nil {
 		f.t.Fatal(err)
@@ -65,30 +75,77 @@ func (f *issuerFixture) sign(claims map[string]any) string {
 	}
 	return input + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
+
 func (f *issuerFixture) claims(aud, client, scope, subject string) map[string]any {
-	return map[string]any{"iss": f.server.URL, "sub": subject, "user_id": subject, "client_id": client, "type": "access", "aud": aud, "scope": scope, "exp": time.Now().Add(2 * time.Minute).Unix(), "iat": time.Now().Unix()}
+	return map[string]any{
+		"iss":       f.server.URL,
+		"sub":       subject,
+		"user_id":   subject,
+		"client_id": client,
+		"type":      "access",
+		"aud":       aud,
+		"scope":     scope,
+		"exp":       time.Now().Add(2 * time.Minute).Unix(),
+		"iat":       time.Now().Unix(),
+	}
 }
+
 func (f *issuerFixture) source(subject string) string {
 	return f.sign(f.claims("https://api-a.example.com", "web", InputScope, subject))
 }
+
 func (f *issuerFixture) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch r.URL.Path {
 	case "/.well-known/openid-configuration":
-		writeJSON(w, 200, map[string]any{"issuer": f.server.URL, "authorization_endpoint": f.server.URL + "/authorize", "token_endpoint": f.server.URL + "/token", "jwks_uri": f.server.URL + "/jwks", "introspection_endpoint": f.server.URL + "/introspect", "id_token_signing_alg_values_supported": []string{"RS256"}, "authorization_response_iss_parameter_supported": true})
+		writeJSON(
+			w,
+			200,
+			map[string]any{
+				"issuer":                                f.server.URL,
+				"authorization_endpoint":                f.server.URL + "/authorize",
+				"token_endpoint":                        f.server.URL + "/token",
+				"jwks_uri":                              f.server.URL + "/jwks",
+				"introspection_endpoint":                f.server.URL + "/introspect",
+				"id_token_signing_alg_values_supported": []string{"RS256"},
+				"authorization_response_iss_parameter_supported": true,
+			},
+		)
 	case "/jwks":
-		writeJSON(w, 200, map[string]any{"keys": []any{map[string]any{"kty": "RSA", "use": "sig", "alg": "RS256", "kid": "demo-key", "n": base64.RawURLEncoding.EncodeToString(f.key.N.Bytes()), "e": "AQAB"}}})
+		writeJSON(
+			w,
+			200,
+			map[string]any{
+				"keys": []any{
+					map[string]any{
+						"kty": "RSA",
+						"use": "sig",
+						"alg": "RS256",
+						"kid": "demo-key",
+						"n":   base64.RawURLEncoding.EncodeToString(f.key.N.Bytes()),
+						"e":   "AQAB",
+					},
+				},
+			},
+		)
 	case "/authorize":
 		q := r.URL.Query()
-		if q.Get("resource") != "https://api-a.example.com" || q.Get("code_challenge_method") != "S256" || q.Get("nonce") == "" || q.Get("scope") != "openid "+InputScope {
+		if q.Get("resource") != "https://api-a.example.com" ||
+			q.Get("code_challenge_method") != "S256" ||
+			q.Get("nonce") == "" ||
+			q.Get("scope") != "openid "+InputScope {
 			f.t.Error("incorrect authorization request")
 		}
 		code := randomID()
 		f.codes[code] = q
 		u, _ := url.Parse(q.Get("redirect_uri"))
-		u.RawQuery = url.Values{"code": {code}, "state": {q.Get("state")}, "iss": {f.server.URL}}.Encode()
-		http.Redirect(w, r, u.String(), 302)
+		u.RawQuery = url.Values{
+			"code":  {code},
+			"state": {q.Get("state")},
+			"iss":   {f.server.URL},
+		}.Encode()
+		http.Redirect(w, r, u.String(), http.StatusFound)
 	case "/token":
 		f.tokenCalls++
 		if err := r.ParseForm(); err != nil {
@@ -101,7 +158,9 @@ func (f *issuerFixture) serve(w http.ResponseWriter, r *http.Request) {
 			q, ok := f.codes[r.PostForm.Get("code")]
 			delete(f.codes, r.PostForm.Get("code"))
 			sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
-			if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != q.Get("code_challenge") || r.PostForm.Get("redirect_uri") != q.Get("redirect_uri") || r.PostForm.Get("client_id") != q.Get("client_id") {
+			if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != q.Get("code_challenge") ||
+				r.PostForm.Get("redirect_uri") != q.Get("redirect_uri") ||
+				r.PostForm.Get("client_id") != q.Get("client_id") {
 				writeJSON(w, 400, map[string]string{"error": "invalid_grant"})
 				return
 			}
@@ -111,16 +170,42 @@ func (f *issuerFixture) serve(w http.ResponseWriter, r *http.Request) {
 			if q.Get("client_id") == "cli" && r.PostForm.Get("client_secret") != "" {
 				f.t.Error("CLI sent a secret")
 			}
-			source := f.sign(f.claims("https://api-a.example.com", q.Get("client_id"), InputScope, f.subject))
+			source := f.sign(
+				f.claims("https://api-a.example.com", q.Get("client_id"), InputScope, f.subject),
+			)
 			nonce := q.Get("nonce")
 			if f.badNonce {
 				nonce = "wrong"
 			}
-			id := f.sign(map[string]any{"iss": f.server.URL, "sub": f.subject, "aud": q.Get("client_id"), "nonce": nonce, "exp": time.Now().Add(time.Minute).Unix()})
-			writeJSON(w, 200, map[string]any{"access_token": source, "token_type": "Bearer", "expires_in": 120, "id_token": id})
+			id := f.sign(
+				map[string]any{
+					"iss":   f.server.URL,
+					"sub":   f.subject,
+					"aud":   q.Get("client_id"),
+					"nonce": nonce,
+					"exp":   time.Now().Add(time.Minute).Unix(),
+				},
+			)
+			writeJSON(
+				w,
+				200,
+				map[string]any{
+					"access_token": source,
+					"token_type":   "Bearer",
+					"expires_in":   120,
+					"id_token":     id,
+				},
+			)
 			return
 		}
-		want := map[string]string{"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "requested_token_use": "on_behalf_of", "resource": "https://api-b.example.com", "scope": OutputScope, "client_id": "api-a", "client_secret": "a-secret"}
+		want := map[string]string{
+			"grant_type":          "urn:ietf:params:oauth:grant-type:jwt-bearer",
+			"requested_token_use": "on_behalf_of",
+			"resource":            "https://api-b.example.com",
+			"scope":               OutputScope,
+			"client_id":           "api-a",
+			"client_secret":       "a-secret",
+		}
 		for k, v := range want {
 			if r.PostForm.Get(k) != v || len(r.PostForm[k]) != 1 {
 				f.t.Errorf("incorrect OBO field %s", k)
@@ -132,7 +217,14 @@ func (f *issuerFixture) serve(w http.ResponseWriter, r *http.Request) {
 		raw := r.PostForm.Get("assertion")
 		f.assertions = append(f.assertions, raw)
 		if f.exchangeCode != "" {
-			writeJSON(w, 400, map[string]string{"error": f.exchangeCode, "error_description": "DO-NOT-LEAK-SECRET"})
+			writeJSON(
+				w,
+				400,
+				map[string]string{
+					"error":             f.exchangeCode,
+					"error_description": "DO-NOT-LEAK-SECRET",
+				},
+			)
 			return
 		}
 		// Read the already-verified assertion just to choose test output subject.
@@ -148,11 +240,22 @@ func (f *issuerFixture) serve(w http.ResponseWriter, r *http.Request) {
 		claims["act"] = map[string]string{"sub": "client:api-a"}
 		token := f.sign(claims)
 		f.delegated = append(f.delegated, token)
-		writeJSON(w, 200, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": 120, "scope": OutputScope})
+		writeJSON(
+			w,
+			200,
+			map[string]any{
+				"access_token": token,
+				"token_type":   "Bearer",
+				"expires_in":   120,
+				"scope":        OutputScope,
+			},
+		)
 	case "/introspect":
 		f.introspectCalls++
 		_ = r.ParseForm()
-		if r.PostForm.Get("client_id") != "api-b" || r.PostForm.Get("client_secret") != "b-secret" || r.PostForm.Get("token") == "" {
+		if r.PostForm.Get("client_id") != "api-b" ||
+			r.PostForm.Get("client_secret") != "b-secret" ||
+			r.PostForm.Get("token") == "" {
 			f.t.Error("incorrect B introspection credentials")
 		}
 		if f.delay > 0 {
@@ -176,9 +279,25 @@ func (f *issuerFixture) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	}
 }
+
 func fixtureConfig(f *issuerFixture) Config {
-	return Config{Issuer: f.server.URL, WebID: "web", WebSecret: "web-secret", CLIID: "cli", AID: "api-a", ASecret: "a-secret", BID: "api-b", BSecret: "b-secret", AudienceA: "https://api-a.example.com", AudienceB: "https://api-b.example.com", URLA: "http://127.0.0.1:8091", URLB: "http://127.0.0.1:8092", WebRedirect: "http://127.0.0.1:8090/callback"}
+	return Config{
+		Issuer:      f.server.URL,
+		WebID:       "web",
+		WebSecret:   "web-secret",
+		CLIID:       "cli",
+		AID:         "api-a",
+		ASecret:     "a-secret",
+		BID:         "api-b",
+		BSecret:     "b-secret",
+		AudienceA:   "https://api-a.example.com",
+		AudienceB:   "https://api-b.example.com",
+		URLA:        "http://127.0.0.1:8091",
+		URLB:        "http://127.0.0.1:8092",
+		WebRedirect: "http://127.0.0.1:8090/callback",
+	}
 }
+
 func stack(t *testing.T) (*issuerFixture, Config, *API, *API) {
 	t.Helper()
 	f := newIssuer(t)
@@ -199,8 +318,9 @@ func stack(t *testing.T) (*issuerFixture, Config, *API, *API) {
 	c.URLA = as.URL
 	return f, c, a, b
 }
+
 func callHandler(h http.Handler, token string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest("GET", "/api/orders", nil)
+	r := httptest.NewRequest(http.MethodGet, "/api/orders", nil)
 	r.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
@@ -215,7 +335,10 @@ func TestOBOEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if result.Source.Subject != "user-alice" || result.Downstream.Subject != "user-alice" || result.Downstream.Actor != "client:api-a" || result.Downstream.ClientID != "api-a" || result.Orders[0].Owner != "user-alice" {
+		if result.Source.Subject != "user-alice" || result.Downstream.Subject != "user-alice" ||
+			result.Downstream.Actor != "client:api-a" ||
+			result.Downstream.ClientID != "api-a" ||
+			result.Orders[0].Owner != "user-alice" {
 			t.Fatalf("incorrect identities: %+v", result)
 		}
 	}
@@ -248,17 +371,32 @@ func TestAPIBRejectsInvalidClaims(t *testing.T) {
 		status int
 	}{
 		{"audience", func(c map[string]any) { c["aud"] = "https://api-a.example.com" }, 401},
-		{"multiple audiences", func(c map[string]any) { c["aud"] = []string{"https://api-b.example.com", "https://other.example.com"} }, 401},
+		{
+			"multiple audiences",
+			func(c map[string]any) { c["aud"] = []string{"https://api-b.example.com", "https://other.example.com"} },
+			401,
+		},
 		{"issuer", func(c map[string]any) { c["iss"] = "https://other.example.com" }, 401},
 		{"expiry", func(c map[string]any) { c["exp"] = time.Now().Add(-time.Minute).Unix() }, 401},
 		{"refresh token", func(c map[string]any) { c["type"] = "refresh" }, 401},
 		{"missing actor", func(c map[string]any) { delete(c, "act") }, 401},
-		{"wrong actor", func(c map[string]any) { c["act"] = map[string]string{"sub": "client:other"} }, 401},
+		{
+			"wrong actor",
+			func(c map[string]any) { c["act"] = map[string]string{"sub": "client:other"} },
+			401,
+		},
 		{"nested actor", func(c map[string]any) {
-			c["act"] = map[string]any{"sub": "client:api-a", "act": map[string]string{"sub": "client:other"}}
+			c["act"] = map[string]any{
+				"sub": "client:api-a",
+				"act": map[string]string{"sub": "client:other"},
+			}
 		}, 401},
 		{"wrong client", func(c map[string]any) { c["client_id"] = "other" }, 401},
-		{"machine", func(c map[string]any) { c["sub"] = "client:api-a"; c["user_id"] = "client:api-a" }, 401},
+		{
+			"machine",
+			func(c map[string]any) { c["sub"] = "client:api-a"; c["user_id"] = "client:api-a" },
+			401,
+		},
 		{"subject mismatch", func(c map[string]any) { c["user_id"] = "other-user" }, 401},
 		{"scope", func(c map[string]any) { c["scope"] = "orders.write" }, 403},
 	}
@@ -309,7 +447,7 @@ func TestIntrospectionFailuresDenyData(t *testing.T) {
 	claims["act"] = map[string]string{"sub": "client:api-a"}
 	token := f.sign(claims)
 	for _, status := range []int{429, 500} {
-		t.Run(fmt.Sprint(status), func(t *testing.T) {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			f.mu.Lock()
 			f.introspectStatus = status
 			before := f.introspectCalls
@@ -336,7 +474,7 @@ func TestIntrospectionFailuresDenyData(t *testing.T) {
 	f.badJSON = false
 	f.delay = time.Second
 	f.mu.Unlock()
-	r := httptest.NewRequest("GET", "/api/orders", nil)
+	r := httptest.NewRequest(http.MethodGet, "/api/orders", nil)
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Millisecond)
 	defer cancel()
 	r = r.WithContext(ctx)
@@ -356,7 +494,8 @@ func TestOAuthErrorsAreSanitized(t *testing.T) {
 		f.exchangeCode = code
 		f.mu.Unlock()
 		w := callHandler(a.Handler(), source)
-		if w.Code != status || strings.Contains(w.Body.String(), "DO-NOT-LEAK") || strings.Contains(w.Body.String(), source) {
+		if w.Code != status || strings.Contains(w.Body.String(), "DO-NOT-LEAK") ||
+			strings.Contains(w.Body.String(), source) {
 			t.Fatalf("unsafe/wrong response: %d %s", w.Code, w.Body.String())
 		}
 	}
@@ -364,21 +503,29 @@ func TestOAuthErrorsAreSanitized(t *testing.T) {
 
 func TestHTTPRedirectsAndBodyLimit(t *testing.T) {
 	var received bool
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { received = true }))
+	target := httptest.NewServer(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { received = true }),
+	)
 	defer target.Close()
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, 307) }))
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
 	defer s.Close()
-	r, _ := http.NewRequest("POST", s.URL, strings.NewReader("client_secret=secret"))
+	r, _ := http.NewRequest(http.MethodPost, s.URL, strings.NewReader("client_secret=secret"))
 	hc := newHTTPClient(s.URL, target.URL)
 	resp, err := hc.Do(r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if received || resp.StatusCode != 307 {
+	if received || resp.StatusCode != http.StatusTemporaryRedirect {
 		t.Fatal("redirect followed")
 	}
-	large := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, strings.Repeat("x", maxBody+1)) }))
+	large := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, strings.Repeat("x", maxBody+1)) },
+		),
+	)
 	defer large.Close()
 	resp, err = newHTTPClient(large.URL).Get(large.URL)
 	if err == nil {

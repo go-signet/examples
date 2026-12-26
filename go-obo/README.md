@@ -2,7 +2,7 @@
 
 [繁體中文](README.zh-TW.md)
 
-Run a complete user-delegated orders flow with Go 1.26+ and
+Run a complete user-delegated orders flow with Go 1.26.12+ and
 [`sdk-go v1.2.0`](https://github.com/go-signet/sdk-go/tree/v1.2.0).
 A Go Web frontend or public Go CLI signs a user in. API A exchanges that user's
 access token for an OBO token addressed to API B. B verifies the user, actor,

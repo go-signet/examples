@@ -47,7 +47,11 @@ type API struct {
 	http       *http.Client
 }
 
-func newOAuthClient(id, secret string, endpoints oauth.Endpoints, hc *http.Client) (*oauth.Client, error) {
+func newOAuthClient(
+	id, secret string,
+	endpoints oauth.Endpoints,
+	hc *http.Client,
+) (*oauth.Client, error) {
 	// No automatic retries: an exchange is issuance, and an authorization failure
 	// cannot be repaired by repeating it. Callers can explicitly start a new action.
 	rc, err := oauth.NewDefaultHTTPClient(retry.WithHTTPClient(hc), retry.WithMaxRetries(0))
@@ -80,7 +84,10 @@ func NewAPI(ctx context.Context, c Config, downstream bool) (*API, error) {
 
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
+	mux.HandleFunc(
+		"GET /healthz",
+		func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) },
+	)
 	mux.HandleFunc("GET /api/orders", a.orders)
 	return noStore(mux)
 }
@@ -91,7 +98,8 @@ func bearer(r *http.Request) (string, error) {
 		return "", fail(401, "invalid_token")
 	}
 	parts := strings.Fields(values[0])
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || strings.ContainsAny(parts[1], ",\r\n") {
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") ||
+		strings.ContainsAny(parts[1], ",\r\n") {
 		return "", fail(401, "invalid_token")
 	}
 	return parts[1], nil
@@ -106,18 +114,30 @@ func validateUser(info *jwksauth.TokenInfo, audience, actorID, scope string) (Id
 		return Identity{}, fail(401, "invalid_token")
 	}
 	err := info.IDToken.Claims(&raw)
-	if err != nil || raw.Type != "access" || info.Subject == "" || strings.HasPrefix(info.Subject, "client:") || raw.UserID != info.Subject ||
-		len(info.Audience) != 1 || info.Audience[0] != audience || info.Claims.ClientID == "" {
+	if err != nil || raw.Type != "access" || info.Subject == "" ||
+		strings.HasPrefix(info.Subject, "client:") ||
+		raw.UserID != info.Subject ||
+		len(info.Audience) != 1 ||
+		info.Audience[0] != audience ||
+		info.Claims.ClientID == "" {
 		return Identity{}, fail(401, "invalid_token")
 	}
 	actor := info.Claims.Actor
-	if actorID == "" && actor != nil || actorID != "" && (actor == nil || actor.Subject != "client:"+actorID || info.Claims.ClientID != actorID) {
+	if actorID == "" && actor != nil ||
+		actorID != "" &&
+			(actor == nil || actor.Subject != "client:"+actorID || info.Claims.ClientID != actorID) {
 		return Identity{}, fail(401, "invalid_actor")
 	}
 	if !info.HasScope(scope) {
 		return Identity{}, fail(403, "insufficient_scope")
 	}
-	i := Identity{Subject: info.Subject, ClientID: info.Claims.ClientID, Audience: info.Audience, Scope: info.Claims.Scope, ExpiresAt: info.Expiry}
+	i := Identity{
+		Subject:   info.Subject,
+		ClientID:  info.Claims.ClientID,
+		Audience:  info.Audience,
+		Scope:     info.Claims.Scope,
+		ExpiresAt: info.Expiry,
+	}
 	if actor != nil {
 		i.Actor = actor.Subject
 	}
@@ -163,16 +183,41 @@ func (a *API) orders(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sum := sha256.Sum256([]byte(identity.Subject))
-		writeJSON(w, 200, OrdersResult{Downstream: identity, Demo: true, Orders: []Order{{ID: "demo-" + hex.EncodeToString(sum[:6]), Owner: identity.Subject, Item: "Example notebook"}}})
+		writeJSON(
+			w,
+			200,
+			OrdersResult{
+				Downstream: identity,
+				Demo:       true,
+				Orders: []Order{
+					{
+						ID:    "demo-" + hex.EncodeToString(sum[:6]),
+						Owner: identity.Subject,
+						Item:  "Example notebook",
+					},
+				},
+			},
+		)
 		return
 	}
 	// A authenticates as itself but the assertion is the user's F-issued token.
-	token, err := a.oauth.ExchangeOnBehalfOf(r.Context(), oauth.OnBehalfOfRequest{Assertion: raw, Resource: a.config.AudienceB, Scopes: []string{OutputScope}})
+	token, err := a.oauth.ExchangeOnBehalfOf(
+		r.Context(),
+		oauth.OnBehalfOfRequest{
+			Assertion: raw,
+			Resource:  a.config.AudienceB,
+			Scopes:    []string{OutputScope},
+		},
+	)
 	if err != nil {
 		writeError(w, exchangeError(err))
 		return
 	}
-	if token.AccessToken == "" || !strings.EqualFold(token.TokenType, "Bearer") || token.ExpiresIn <= 0 || token.ExpiresIn > 300 || token.RefreshToken != "" || token.IDToken != "" {
+	if token.AccessToken == "" || !strings.EqualFold(token.TokenType, "Bearer") ||
+		token.ExpiresIn <= 0 ||
+		token.ExpiresIn > 300 ||
+		token.RefreshToken != "" ||
+		token.IDToken != "" {
 		writeError(w, fail(502, "invalid_exchange_response"))
 		return
 	}
@@ -190,8 +235,7 @@ func (a *API) orders(w http.ResponseWriter, r *http.Request) {
 }
 
 func exchangeError(err error) error {
-	var oe *oauth.Error
-	if errors.As(err, &oe) {
+	if oe, ok := errors.AsType[*oauth.Error](err); ok {
 		switch oe.Code {
 		case "invalid_grant", "invalid_scope", "unauthorized_client", "invalid_target":
 			return fail(403, oe.Code)
@@ -203,7 +247,12 @@ func exchangeError(err error) error {
 }
 
 func fetchOrders(ctx context.Context, hc *http.Client, base, token string) (*OrdersResult, error) {
-	r, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(base, "/")+"/api/orders", nil)
+	r, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodGet,
+		strings.TrimRight(base, "/")+"/api/orders",
+		nil,
+	)
 	if err != nil {
 		return nil, fail(502, "invalid_api_url")
 	}
@@ -213,12 +262,27 @@ func fetchOrders(ctx context.Context, hc *http.Client, base, token string) (*Ord
 		return nil, fail(503, "api_unavailable")
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		// Only relay known codes. Never relay arbitrary upstream error text.
 		var upstream publicError
 		_ = json.NewDecoder(resp.Body).Decode(&upstream)
-		allowed := map[string]bool{"invalid_token": true, "invalid_actor": true, "inactive_token": true, "insufficient_scope": true, "invalid_grant": true, "invalid_scope": true, "unauthorized_client": true, "invalid_target": true, "introspection_unavailable": true, "exchange_unavailable": true, "invalid_client": true, "unsupported_grant_type": true, "invalid_request": true}
-		if allowed[upstream.Code] && (resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 502 || resp.StatusCode == 503) {
+		allowed := map[string]bool{
+			"invalid_token":             true,
+			"invalid_actor":             true,
+			"inactive_token":            true,
+			"insufficient_scope":        true,
+			"invalid_grant":             true,
+			"invalid_scope":             true,
+			"unauthorized_client":       true,
+			"invalid_target":            true,
+			"introspection_unavailable": true,
+			"exchange_unavailable":      true,
+			"invalid_client":            true,
+			"unsupported_grant_type":    true,
+			"invalid_request":           true,
+		}
+		if allowed[upstream.Code] &&
+			(resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable) {
 			return nil, fail(resp.StatusCode, upstream.Code)
 		}
 		return nil, fail(502, "api_rejected_request")

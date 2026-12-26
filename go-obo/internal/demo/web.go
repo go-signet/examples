@@ -15,8 +15,10 @@ import (
 var templates embed.FS
 var index = template.Must(template.ParseFS(templates, "templates/index.html"))
 
-const sessionCookie = "obo_session"
-const loginCookie = "obo_login"
+const (
+	sessionCookie = "obo_session"
+	loginCookie   = "obo_login"
+)
 
 type Web struct {
 	flow   *loginFlow
@@ -32,7 +34,13 @@ func NewWeb(ctx context.Context, c Config) (*Web, error) {
 		return nil, err
 	}
 	u, _ := url.Parse(c.WebRedirect)
-	return &Web{flow: f, store: newStore(), config: c, secure: u.Scheme == "https", origin: origin(u)}, nil
+	return &Web{
+		flow:   f,
+		store:  newStore(),
+		config: c,
+		secure: u.Scheme == "https",
+		origin: origin(u),
+	}, nil
 }
 func (a *Web) RunMaintenance(ctx context.Context) { a.store.RunMaintenance(ctx) }
 func (a *Web) Handler() http.Handler {
@@ -44,13 +52,23 @@ func (a *Web) Handler() http.Handler {
 	m.HandleFunc("POST /logout", a.logout)
 	return noStore(m)
 }
+
 func (a *Web) cookie(w http.ResponseWriter, name, value string, expiry time.Time) {
-	c := &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: a.secure, SameSite: http.SameSiteLaxMode, Expires: expiry}
+	c := &http.Cookie{
+		Name:     name,
+		Value:    value,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   a.secure,
+		SameSite: http.SameSiteLaxMode,
+		Expires:  expiry,
+	}
 	if value == "" {
 		c.MaxAge = -1
 	}
 	http.SetCookie(w, c)
 }
+
 func cookieValue(r *http.Request, name string) string {
 	c, err := r.Cookie(name)
 	if err != nil {
@@ -58,6 +76,7 @@ func cookieValue(r *http.Request, name string) string {
 	}
 	return c.Value
 }
+
 func (a *Web) render(w http.ResponseWriter, s *session, result string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = index.Execute(w, struct {
@@ -65,6 +84,7 @@ func (a *Web) render(w http.ResponseWriter, s *session, result string) {
 		Result  string
 	}{s, result})
 }
+
 func (a *Web) home(w http.ResponseWriter, r *http.Request) {
 	s, ok := a.store.getSession(cookieValue(r, sessionCookie))
 	if !ok {
@@ -73,6 +93,7 @@ func (a *Web) home(w http.ResponseWriter, r *http.Request) {
 	}
 	a.render(w, &s, "")
 }
+
 func (a *Web) login(w http.ResponseWriter, r *http.Request) {
 	tx, authURL := a.flow.start()
 	key := randomID()
@@ -83,6 +104,7 @@ func (a *Web) login(w http.ResponseWriter, r *http.Request) {
 	a.cookie(w, loginCookie, key, tx.Expires)
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
+
 func (a *Web) callback(w http.ResponseWriter, r *http.Request) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
@@ -110,6 +132,7 @@ func (a *Web) callback(w http.ResponseWriter, r *http.Request) {
 	a.cookie(w, sessionCookie, key, result.Identity.ExpiresAt)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
+
 func (a *Web) postSession(w http.ResponseWriter, r *http.Request) (session, bool) {
 	s, ok := a.store.getSession(cookieValue(r, sessionCookie))
 	if !ok {
@@ -123,12 +146,16 @@ func (a *Web) postSession(w http.ResponseWriter, r *http.Request) (session, bool
 		return session{}, false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") || r.ParseForm() != nil || len(r.PostForm["csrf"]) != 1 || !equal(s.CSRF, r.PostForm.Get("csrf")) {
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") ||
+		r.ParseForm() != nil ||
+		len(r.PostForm["csrf"]) != 1 ||
+		!equal(s.CSRF, r.PostForm.Get("csrf")) {
 		writeError(w, fail(403, "invalid_csrf"))
 		return session{}, false
 	}
 	return s, true
 }
+
 func (a *Web) orders(w http.ResponseWriter, r *http.Request) {
 	s, ok := a.postSession(w, r)
 	if !ok {
@@ -139,13 +166,15 @@ func (a *Web) orders(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	if result.Source == nil || result.Source.Subject != s.Login.Identity.Subject || result.Downstream.Subject != s.Login.Identity.Subject {
+	if result.Source == nil || result.Source.Subject != s.Login.Identity.Subject ||
+		result.Downstream.Subject != s.Login.Identity.Subject {
 		writeError(w, fail(502, "subject_mismatch"))
 		return
 	}
 	b, _ := json.MarshalIndent(result, "", "  ")
 	a.render(w, &s, string(b))
 }
+
 func (a *Web) logout(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.postSession(w, r); !ok {
 		return

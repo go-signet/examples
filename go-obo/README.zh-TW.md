@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-此範例使用 **Go 1.26+** 與
+此範例使用 **Go 1.26.12+** 與
 [`sdk-go v1.2.0`](https://github.com/go-signet/sdk-go/tree/v1.2.0)，示範：使用者從
 Go Web 或 public Go CLI 登入，API A 用自己的憑證交換 OBO token，API B 驗證
 使用者、代理 client、audience、scope 與即時有效性，再回傳該使用者的虛構訂單。

@@ -75,8 +75,8 @@ func RunCLI(ctx context.Context, c Config, out io.Writer) error {
 	select {
 	case <-ctx.Done():
 		return errors.New("login cancelled or timed out")
-	case <-serveErrors:
-		return errors.New("callback server stopped")
+	case err := <-serveErrors:
+		return fmt.Errorf("callback server stopped: %w", err)
 	case result := <-results:
 		if result.err != nil {
 			return result.err
@@ -85,7 +85,8 @@ func RunCLI(ctx context.Context, c Config, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if orders.Source == nil || orders.Source.Subject != result.login.Identity.Subject || orders.Downstream.Subject != result.login.Identity.Subject {
+		if orders.Source == nil || orders.Source.Subject != result.login.Identity.Subject ||
+			orders.Downstream.Subject != result.login.Identity.Subject {
 			return fail(502, "subject_mismatch")
 		}
 		encoder := json.NewEncoder(out)

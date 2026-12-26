@@ -56,6 +56,7 @@ func (t guardedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	return resp, nil
 }
+
 func newHTTPClient(rawURLs ...string) *http.Client {
 	origins := make(map[string]bool)
 	for _, raw := range rawURLs {
@@ -63,17 +64,27 @@ func newHTTPClient(rawURLs ...string) *http.Client {
 			origins[origin(u)] = true
 		}
 	}
-	return &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: guardedTransport{origins, http.DefaultTransport}}
+	return &http.Client{
+		Timeout:       10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport:     guardedTransport{origins, http.DefaultTransport},
+	}
 }
 
-func discover(ctx context.Context, issuer string, hc *http.Client) (*oidc.Provider, oauth.Endpoints, bool, error) {
+func discover(
+	ctx context.Context,
+	issuer string,
+	hc *http.Client,
+) (*oidc.Provider, oauth.Endpoints, bool, error) {
 	u, err := safeURL(issuer)
 	if err != nil {
 		return nil, oauth.Endpoints{}, false, errors.New("invalid issuer URL")
 	}
 	p, err := oidc.NewProvider(oidc.ClientContext(ctx, hc), issuer)
 	if err != nil {
-		return nil, oauth.Endpoints{}, false, errors.New("discovery failed; check SIGNET_URL and connectivity")
+		return nil, oauth.Endpoints{}, false, errors.New(
+			"discovery failed; check SIGNET_URL and connectivity",
+		)
 	}
 	var m struct {
 		Token          string `json:"token_endpoint"`
@@ -91,10 +102,16 @@ func discover(ctx context.Context, issuer string, hc *http.Client) (*oidc.Provid
 	for _, raw := range []string{m.Token, m.Auth, m.JWKS, m.Introspect} {
 		e, err := safeURL(raw)
 		if err != nil || origin(e) != origin(u) {
-			return nil, oauth.Endpoints{}, false, errors.New("discovery endpoints must remain on the configured issuer origin")
+			return nil, oauth.Endpoints{}, false, errors.New(
+				"discovery endpoints must remain on the configured issuer origin",
+			)
 		}
 	}
-	return p, oauth.Endpoints{TokenURL: m.Token, AuthorizeURL: m.Auth, IntrospectionURL: m.Introspect}, m.ResponseIssuer, nil
+	return p, oauth.Endpoints{
+		TokenURL:         m.Token,
+		AuthorizeURL:     m.Auth,
+		IntrospectionURL: m.Introspect,
+	}, m.ResponseIssuer, nil
 }
 
 type publicError struct {
@@ -106,8 +123,7 @@ func (e *publicError) Error() string            { return e.Code }
 func fail(status int, code string) *publicError { return &publicError{Code: code, Status: status} }
 func writeError(w http.ResponseWriter, err error) {
 	e := fail(http.StatusBadGateway, "upstream_unavailable")
-	var known *publicError
-	if errors.As(err, &known) {
+	if known, ok := errors.AsType[*publicError](err); ok {
 		e = known
 	}
 	if e.Status == http.StatusUnauthorized {
@@ -115,24 +131,35 @@ func writeError(w http.ResponseWriter, err error) {
 	}
 	writeJSON(w, e.Status, e)
 }
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
+
 func noStore(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		w.Header().
+			Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		next.ServeHTTP(w, r)
 	})
 }
 
 func server(addr string, h http.Handler) *http.Server {
-	return &http.Server{Addr: addr, Handler: noStore(h), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 8 << 10}
+	return &http.Server{
+		Addr:              addr,
+		Handler:           noStore(h),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      45 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    8 << 10,
+	}
 }
 
 // Serve stops accepting requests on Ctrl+C and drains active requests.
