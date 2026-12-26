@@ -10,8 +10,9 @@ import (
 	"strings"
 	"time"
 
-	retry "github.com/appleboy/go-httpretry"
 	"github.com/go-signet/examples/go-tui/tui"
+
+	retry "github.com/appleboy/go-httpretry"
 	"github.com/go-signet/sdk-go/credstore"
 	"golang.org/x/oauth2"
 )
@@ -97,8 +98,8 @@ func handleDevicePollError(
 	pollInterval *time.Duration,
 	pollTicker *time.Ticker,
 ) pollErrorResult {
-	var oauthErr *oauth2.RetrieveError
-	if !errors.As(err, &oauthErr) {
+	oauthErr, matched := errors.AsType[*oauth2.RetrieveError](err)
+	if !matched {
 		return pollErrorResult{pollFail, fmt.Errorf("token exchange failed: %w", err)}
 	}
 

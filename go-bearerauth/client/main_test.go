@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -97,7 +96,6 @@ func TestLoadConfig(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -137,7 +135,7 @@ func TestExecuteSuccess(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	exitCode := execute(
-		context.Background(),
+		t.Context(),
 		mapGetenv(map[string]string{
 			"API_URL":      server.URL + "/api/whoami",
 			"BEARER_TOKEN": token,
@@ -198,7 +196,7 @@ func TestExecuteNon2xxShowsSafeResponseAndFails(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	exitCode := execute(
-		context.Background(),
+		t.Context(),
 		mapGetenv(map[string]string{
 			"API_URL":      server.URL,
 			"BEARER_TOKEN": token,
@@ -240,7 +238,7 @@ func TestExecuteTruncatesResponseBody(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	exitCode := execute(
-		context.Background(),
+		t.Context(),
 		mapGetenv(map[string]string{
 			"API_URL":      server.URL,
 			"BEARER_TOKEN": "test-token",
@@ -285,7 +283,7 @@ func TestDefaultHTTPClientRefusesRedirect(t *testing.T) {
 
 	var output bytes.Buffer
 	err := callAPI(
-		context.Background(),
+		t.Context(),
 		newHTTPClient(),
 		config{
 			apiURL:      redirect.URL,
@@ -320,7 +318,11 @@ func TestExecuteRedactsCredentialFromTransportError(t *testing.T) {
 		if !ok {
 			t.Error("request context has no deadline")
 		} else if remaining := time.Until(deadline); remaining <= 0 || remaining > requestTimeout {
-			t.Errorf("request deadline remaining = %v, want within (0, %v]", remaining, requestTimeout)
+			t.Errorf(
+				"request deadline remaining = %v, want within (0, %v]",
+				remaining,
+				requestTimeout,
+			)
 		}
 		return nil, errors.New("transport accidentally echoed " + token)
 	})
@@ -328,7 +330,7 @@ func TestExecuteRedactsCredentialFromTransportError(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	exitCode := execute(
-		context.Background(),
+		t.Context(),
 		mapGetenv(map[string]string{
 			"API_URL":      "https://api.example.test/whoami",
 			"BEARER_TOKEN": token,
@@ -357,13 +359,13 @@ func TestExecuteConfigurationFailureDoesNotSendRequest(t *testing.T) {
 
 	doer := httpDoerFunc(func(*http.Request) (*http.Response, error) {
 		t.Fatal("HTTP client was called with invalid configuration")
-		return nil, nil
+		return nil, errors.New("unexpected HTTP request")
 	})
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	exitCode := execute(
-		context.Background(),
+		t.Context(),
 		mapGetenv(nil),
 		doer,
 		&stdout,
@@ -388,7 +390,7 @@ func TestExecuteInvalidURLIsConfigurationErrorAndDoesNotEchoIt(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	exitCode := execute(
-		context.Background(),
+		t.Context(),
 		mapGetenv(map[string]string{
 			"API_URL":      "://invalid/" + token,
 			"BEARER_TOKEN": token,
@@ -427,9 +429,9 @@ func mapGetenv(environment map[string]string) func(string) string {
 	}
 }
 
-func tail(value string, max int) string {
-	if len(value) <= max {
+func tail(value string, limit int) string {
+	if len(value) <= limit {
 		return value
 	}
-	return value[len(value)-max:]
+	return value[len(value)-limit:]
 }
