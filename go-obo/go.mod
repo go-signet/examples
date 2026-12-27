@@ -1,0 +1,16 @@
+module github.com/go-signet/examples/go-obo
+
+go 1.26.12
+
+require (
+	github.com/appleboy/go-httpretry v0.13.1
+	github.com/coreos/go-oidc/v3 v3.22.0
+	github.com/go-signet/sdk-go v1.2.1
+	github.com/joho/godotenv v1.5.1
+	golang.org/x/oauth2 v0.38.0
+)
+
+require (
+	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+)
