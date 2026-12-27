@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,6 +31,7 @@ type issuerFixture struct {
 	active           bool
 	introspectStatus int
 	badJSON          bool
+	jwksDown         bool
 	delay            time.Duration
 	exchangeCode     string
 	subject          string
@@ -113,6 +115,11 @@ func (f *issuerFixture) serve(w http.ResponseWriter, r *http.Request) {
 			},
 		)
 	case "/jwks":
+		if f.jwksDown {
+			w.WriteHeader(http.StatusInternalServerError)
+			fmt.Fprint(w, "DO-NOT-LEAK-SECRET")
+			return
+		}
 		writeJSON(
 			w,
 			200,
@@ -484,6 +491,63 @@ func TestIntrospectionFailuresDenyData(t *testing.T) {
 	if w.Code != 503 {
 		t.Fatalf("timeout: %d", w.Code)
 	}
+}
+
+func wantPublicError(t *testing.T, err error, status int, code string) {
+	t.Helper()
+	got, ok := errors.AsType[*publicError](err)
+	if !ok || got.Status != status || got.Code != code {
+		t.Fatalf("got %#v, want %d %s", err, status, code)
+	}
+}
+
+func TestSigningKeyOutageIsNotAnInvalidToken(t *testing.T) {
+	f, c, _, b := stack(t)
+	setDown := func(down bool) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.jwksDown = down
+	}
+	setDown(true)
+
+	claims := f.claims(c.AudienceB, "api-a", OutputScope, "user-alice")
+	claims["act"] = map[string]string{"sub": "client:api-a"}
+	w := callHandler(b.Handler(), f.sign(claims))
+	if w.Code != 503 || !strings.Contains(w.Body.String(), `"jwks_unavailable"`) ||
+		w.Header().Get("WWW-Authenticate") != "" {
+		t.Fatalf("API B: %d %s", w.Code, w.Body.String())
+	}
+	source := f.source("user-alice")
+	_, err := fetchOrders(t.Context(), newHTTPClient(c.URLA), c.URLA, source)
+	wantPublicError(t, err, 503, "jwks_unavailable")
+
+	// The same token works once the keys can be fetched again.
+	setDown(false)
+	if _, err := fetchOrders(t.Context(), newHTTPClient(c.URLA), c.URLA, source); err != nil {
+		t.Fatal(err)
+	}
+
+	// Text from the token must not be able to imitate an outage.
+	claims["iss"] = "failed to verify signature: fetching keys "
+	if w := callHandler(b.Handler(), f.sign(claims)); w.Code != 401 {
+		t.Fatalf("forged issuer: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestDownstreamOutageReachesTheFrontend(t *testing.T) {
+	f := newIssuer(t)
+	c := fixtureConfig(f)
+	stopped := httptest.NewServer(http.NotFoundHandler())
+	c.URLB = stopped.URL
+	stopped.Close()
+	a, err := NewAPI(t.Context(), c, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	as := httptest.NewServer(a.Handler())
+	t.Cleanup(as.Close)
+	_, err = fetchOrders(t.Context(), newHTTPClient(as.URL), as.URL, f.source("user-alice"))
+	wantPublicError(t, err, 503, "api_unavailable")
 }
 
 func TestOAuthErrorsAreSanitized(t *testing.T) {

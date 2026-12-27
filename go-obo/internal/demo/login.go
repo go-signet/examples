@@ -133,7 +133,10 @@ func (f *loginFlow) finish(
 		return nil, fail(502, "missing_id_token")
 	}
 	id, err := f.ids.Verify(ctx, rawID)
-	if err != nil || !equal(id.Nonce, tx.Nonce) {
+	if err != nil {
+		return nil, verifyError(err, "invalid_id_token")
+	}
+	if !equal(id.Nonce, tx.Nonce) {
 		return nil, fail(401, "invalid_id_token")
 	}
 	if id.AccessTokenHash != "" {
@@ -143,7 +146,7 @@ func (f *loginFlow) finish(
 	}
 	access, err := f.access.Verify(ctx, tok.AccessToken)
 	if err != nil {
-		return nil, fail(401, "invalid_token")
+		return nil, verifyError(err, "invalid_token")
 	}
 	identity, err := validateUser(access, f.audience, "", InputScope)
 	if err != nil {

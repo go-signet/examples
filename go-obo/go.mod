@@ -5,7 +5,7 @@ go 1.26.12
 require (
 	github.com/appleboy/go-httpretry v0.13.1
 	github.com/coreos/go-oidc/v3 v3.22.0
-	github.com/go-signet/sdk-go v1.2.0
+	github.com/go-signet/sdk-go v1.2.1
 	github.com/joho/godotenv v1.5.1
 	golang.org/x/oauth2 v0.38.0
 )

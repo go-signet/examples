@@ -344,6 +344,8 @@ CLI 取消、不追蹤 redirect 與回應大小限制。
 | `invalid_state`／`invalid_id_token` | 重新登入，檢查 cookie、PKCE、nonce、issuer                      |
 | `login_required`                    | Session 不存在／過期，重新登入                                  |
 | `introspection_unavailable`         | Signet 連線、B 憑證、逾時／限流                                 |
+| `jwks_unavailable`                  | Signet 連線、簽章金鑰是否可取得；token 本身可能仍有效           |
+| `api_unavailable`                   | API A、B 是否都已啟動，`API_A_URL`、`API_B_URL` 是否正確        |
 
 無效 token／actor 回 401，scope 不足及 OBO grant／policy 拒絕回 403，設定或上游
 格式錯誤回 502，服務不可用回 503。OAuth code 與本服務 HTTP status 分開看，

@@ -380,6 +380,8 @@ of Signet's database policy behavior.
 | `invalid_state` / `invalid_id_token` | Start login again; callback cookie, PKCE, nonce and issuer bindings                      |
 | `login_required`                     | Local session absent/expired; sign in again                                              |
 | `introspection_unavailable`          | Signet reachable, B credentials valid, no timeout/rate limit                             |
+| `jwks_unavailable`                   | Signet reachable and serving its signing keys; the token itself may be valid             |
+| `api_unavailable`                    | API A and API B are both running; `API_A_URL` and `API_B_URL` are correct                |
 
 The API maps invalid credentials/tokens to 401, insufficient permission and OBO
 grant/policy denial to 403, configuration/upstream response errors to 502, and

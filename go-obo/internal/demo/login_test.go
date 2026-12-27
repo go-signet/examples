@@ -158,6 +158,66 @@ func TestWebLoginOrdersLogoutAndIsolation(t *testing.T) {
 	}
 }
 
+// Go's client sends no Origin header, so send what a browser would.
+func TestWebAcceptsBrowserFormPosts(t *testing.T) {
+	_, c, _, _ := stack(t)
+	w, s := newTestWeb(t, c)
+	browser := noRedirectBrowser()
+	id := webLogin(t, w, s, browser)
+	session, ok := w.store.getSession(id)
+	if !ok {
+		t.Fatal("missing session")
+	}
+	resp := get(t, browser, s.URL+"/")
+	resp.Body.Close()
+	// With "no-referrer", browsers replace the Origin of form POSTs with "null".
+	if got := resp.Header.Get("Referrer-Policy"); got != "same-origin" {
+		t.Fatalf("Referrer-Policy = %q", got)
+	}
+	for _, tc := range []struct {
+		path, origin string
+		status       int
+	}{
+		{"/orders", "null", http.StatusForbidden},
+		{"/orders", "https://other.example.com", http.StatusForbidden},
+		{"/orders", s.URL, http.StatusOK},
+		{"/logout", s.URL, http.StatusSeeOther},
+	} {
+		form := url.Values{"csrf": {session.CSRF}}
+		r, err := http.NewRequestWithContext(
+			t.Context(), http.MethodPost, s.URL+tc.path, strings.NewReader(form.Encode()),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", tc.origin)
+		resp, err := browser.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.status {
+			t.Fatalf("%s from %s: %d, want %d", tc.path, tc.origin, resp.StatusCode, tc.status)
+		}
+	}
+}
+
+func TestLoginReportsSigningKeyOutage(t *testing.T) {
+	f := newIssuer(t)
+	flow, err := newLogin(t.Context(), fixtureConfig(f), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, _ := flow.start()
+	q := callbackQuery(t, flow, tx)
+	f.mu.Lock()
+	f.jwksDown = true
+	f.mu.Unlock()
+	_, err = flow.finish(t.Context(), tx, q)
+	wantPublicError(t, err, 503, "jwks_unavailable")
+}
+
 func callbackQuery(t *testing.T, f *loginFlow, tx transaction) url.Values {
 	t.Helper()
 	auth := f.config.AuthCodeURL(tx.State)

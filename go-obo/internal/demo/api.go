@@ -144,6 +144,17 @@ func validateUser(info *jwksauth.TokenInfo, audience, actorID, scope string) (Id
 	return i, nil
 }
 
+// verifyError separates "Signet's signing keys cannot be fetched" from "this
+// token is bad", so callers do not discard a valid token during an outage.
+// go-oidc flattens the cause into text, so errors.Is cannot detect it. Match only
+// the start of the message: later parts can contain claims from the token.
+func verifyError(err error, code string) error {
+	if strings.HasPrefix(err.Error(), "failed to verify signature: fetching keys ") {
+		return fail(503, "jwks_unavailable")
+	}
+	return fail(401, code)
+}
+
 func (a *API) orders(w http.ResponseWriter, r *http.Request) {
 	// Prevent this teaching endpoint from becoming a generic token-exchange proxy.
 	if r.URL.RawQuery != "" {
@@ -157,7 +168,7 @@ func (a *API) orders(w http.ResponseWriter, r *http.Request) {
 	}
 	info, err := a.verifier.Verify(r.Context(), raw)
 	if err != nil {
-		writeError(w, fail(401, "invalid_token"))
+		writeError(w, verifyError(err, "invalid_token"))
 		return
 	}
 	aud, actor, scope := a.config.AudienceA, "", InputScope
@@ -280,6 +291,12 @@ func fetchOrders(ctx context.Context, hc *http.Client, base, token string) (*Ord
 			"invalid_client":            true,
 			"unsupported_grant_type":    true,
 			"invalid_request":           true,
+			"jwks_unavailable":          true,
+			"api_unavailable":           true,
+			"api_rejected_request":      true,
+			"invalid_api_response":      true,
+			"invalid_exchange_response": true,
+			"subject_mismatch":          true,
 		}
 		if allowed[upstream.Code] &&
 			(resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable) {
